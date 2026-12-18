@@ -9,13 +9,22 @@ const router = require('./router');
 
 const app = express();
 const server = http.createServer(app);
-const io = socketio(server);
+// Keep the existing Socket.IO 2 client compatible during the upgrade.
+const io = socketio(server, {
+  allowEIO3: true,
+  cors: { origin: process.env.CLIENT_ORIGIN || 'http://localhost:3000' }
+});
 
 app.use(cors());
 app.use(router);
 
 io.on('connect', (socket) => {
-  socket.on('join', ({ name, room }, callback) => {
+  socket.on('join', (input, callback) => {
+    const { name, room } = input || {};
+    if (typeof callback !== 'function') return;
+    if (typeof name !== 'string' || typeof room !== 'string' || !name.trim() || !room.trim()) {
+      return callback('Name and room are required');
+    }
     const { error, user } = addUser({ id: socket.id, name, room });
 
     if(error) return callback(error);
@@ -27,15 +36,16 @@ io.on('connect', (socket) => {
 
     io.to(user.room).emit('roomData', { room: user.room, users: getUsersInRoom(user.room) });
 
-    callback();
+    if (typeof callback === "function") callback();
   });
 
   socket.on('sendMessage', (message, callback) => {
     const user = getUser(socket.id);
+    if (!user || typeof message !== 'string' || message.length > 4096) return;
 
     io.to(user.room).emit('message', { user: user.name, text: message });
 
-    callback();
+    if (typeof callback === "function") callback();
   });
 
   socket.on('disconnect', () => {
